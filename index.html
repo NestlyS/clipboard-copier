@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Clipboard Copier (copy event) + Preview + Unescape \"</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0b0c0f;
+      --fg: #e9ecf1;
+      --muted: #aab2c0;
+      --card: #141824;
+      --border: rgba(255,255,255,0.12);
+      --btn: #2a334a;
+      --btn2: #1e6be3;
+      --danger: #e34b4b;
+      --ok: #39c37d;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f7fb;
+        --fg: #111522;
+        --muted: #44506a;
+        --card: #ffffff;
+        --border: rgba(16,24,40,0.12);
+        --btn: #e9edf6;
+        --btn2: #1e6be3;
+      }
+    }
+    body {
+      margin: 24px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+    }
+    .wrap { max-width: 900px; margin: 0 auto; }
+    h1 { font-size: 20px; margin: 0 0 12px 0; font-weight: 650; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    textarea {
+      width: 100%;
+      min-height: 180px;
+      resize: vertical;
+      font-size: 15px;
+      line-height: 1.35;
+      padding: 12px;
+      box-sizing: border-box;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--fg);
+      outline: none;
+    }
+    textarea:focus {
+      box-shadow: 0 0 0 4px rgba(30,107,227,0.18);
+      border-color: rgba(30,107,227,0.6);
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+      align-items: center;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--btn);
+      color: var(--fg);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 14px;
+      cursor: pointer;
+      user-select: none;
+    }
+    button.primary {
+      background: var(--btn2);
+      border-color: rgba(30,107,227,0.55);
+      color: white;
+    }
+    button:active { transform: translateY(1px); }
+
+    .status {
+      margin-top: 10px;
+      font-size: 13px;
+      color: var(--muted);
+      min-height: 1.2em;
+      white-space: pre-wrap;
+    }
+    .status.ok { color: var(--ok); }
+    .status.err { color: var(--danger); }
+
+    .hint {
+      margin-top: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      font-size: 0.95em;
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 14px 0;
+      border-radius: 1px;
+    }
+
+    .previewHeader {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 0 0 10px 0;
+    }
+    .previewTitle {
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--fg);
+      margin: 0;
+    }
+    .previewControls {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    label.toggle {
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+      user-select: none;
+      cursor: pointer;
+    }
+    input[type="checkbox"] { transform: translateY(1px); }
+
+    iframe {
+      width: 100%;
+      height: 260px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: white;
+    }
+
+    /* Невидимый "якорь" для execCommand('copy') */
+    #copyAnchor {
+      position: fixed;
+      left: -9999px;
+      top: 0;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+      user-select: text;
+      white-space: pre;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Копирование в буфер: <code>text/plain</code> и <code>text/html</code> (через <code>event.clipboardData.setData</code>)</h1>
+
+    <div class="card">
+      <textarea id="inp" spellcheck="false" placeholder="Введите текст или HTML-разметку, например:
+Hello <b>world</b>
+<ul><li>one</li><li>two</li></ul>"></textarea>
+
+      <div class="row">
+        <button id="btnPlain">Копировать как text/plain</button>
+        <button id="btnHtml" class="primary">Копировать как text/html</button>
+        <button id="btnUnescape" title="Заменяет все последовательности \&quot; на &quot;">Убрать экранирование \"</button>
+        <button id="btnClear" title="Очистить поле">Очистить</button>
+      </div>
+
+      <div id="status" class="status"></div>
+
+      <div class="hint">
+        Clipboard API (<code>navigator.clipboard</code>) не используется. Копирование делается через
+        <code>document.execCommand('copy')</code> и запись данных через <code>event.clipboardData.setData</code>.
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="previewHeader">
+        <p class="previewTitle">Превью HTML (рендер снизу)</p>
+        <div class="previewControls">
+          <label class="toggle" title="Если выключить — превью не будет обновляться">
+            <input id="previewEnabled" type="checkbox" checked />
+            Включить превью
+          </label>
+          <button id="btnRefresh" title="Обновить превью вручную">Обновить превью</button>
+        </div>
+      </div>
+
+      <iframe
+        id="previewFrame"
+        sandbox
+        referrerpolicy="no-referrer"
+        title="HTML Preview (sandboxed)"
+      ></iframe>
+
+      <div class="hint">
+        Превью показывается в <code>&lt;iframe sandbox&gt;</code>: скрипты внутри введённого HTML не выполняются.
+        Если в вашем окружении запрещён <code>iframe</code>, скажи — сделаю альтернативный превью-режим без него.
+      </div>
+    </div>
+  </div>
+
+  <div id="copyAnchor" aria-hidden="true">.</div>
+
+  <script>
+    const inp = document.getElementById('inp');
+    const statusEl = document.getElementById('status');
+    const copyAnchor = document.getElementById('copyAnchor');
+
+    const previewEnabled = document.getElementById('previewEnabled');
+    const previewFrame = document.getElementById('previewFrame');
+    const btnRefresh = document.getElementById('btnRefresh');
+
+    function setStatus(msg, kind) {
+      statusEl.classList.remove('ok', 'err');
+      if (kind) statusEl.classList.add(kind);
+      statusEl.textContent = msg;
+    }
+
+    function htmlToPlain(html) {
+      try {
+        const doc = new DOMParser().parseFromString(String(html), 'text/html');
+        return (doc.body && doc.body.textContent) ? doc.body.textContent : String(html);
+      } catch {
+        return String(html);
+      }
+    }
+
+    // ===== Copy via "copy" event + event.clipboardData.setData =====
+    let pendingCopy = null;
+    // pendingCopy = { kind: 'plain'|'html', plain: '...', html: '...' }
+
+    document.addEventListener('copy', (e) => {
+      if (!pendingCopy) return;
+
+      try {
+        const cd = e.clipboardData;
+        if (!cd) return;
+
+        if (pendingCopy.kind === 'plain') {
+          cd.setData('text/plain', pendingCopy.plain ?? '');
+        } else if (pendingCopy.kind === 'html') {
+          cd.setData('text/html', pendingCopy.html ?? '');
+          cd.setData('text/plain', pendingCopy.plain ?? '');
+        }
+
+        e.preventDefault();
+      } finally {
+        pendingCopy = null;
+      }
+    });
+
+    function selectAnchorForCopy() {
+      const range = document.createRange();
+      range.selectNodeContents(copyAnchor);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+
+    function execCopyWithPayload(payload) {
+      pendingCopy = payload;
+
+      selectAnchorForCopy();
+      const ok = document.execCommand('copy');
+
+      const sel = window.getSelection();
+      if (sel) sel.removeAllRanges();
+
+      pendingCopy = null;
+
+      if (!ok) {
+        throw new Error("execCommand('copy') вернул false (копирование не выполнено)");
+      }
+    }
+
+    // ===== HTML Preview =====
+    function buildPreviewSrcdoc(userHtml) {
+      const safe = String(userHtml ?? '');
+      return `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; padding: 12px; margin: 0; }
+</style>
+</head>
+<body>
+${safe}
+</body>
+</html>`;
+    }
+
+    function refreshPreview() {
+      if (!previewEnabled.checked) return;
+      previewFrame.srcdoc = buildPreviewSrcdoc(inp.value);
+    }
+
+    let previewTimer = null;
+    function schedulePreview() {
+      if (!previewEnabled.checked) return;
+      if (previewTimer) clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => {
+        refreshPreview();
+      }, 120);
+    }
+
+    inp.addEventListener('input', schedulePreview);
+    previewEnabled.addEventListener('change', () => {
+      if (previewEnabled.checked) refreshPreview();
+      else previewFrame.srcdoc = buildPreviewSrcdoc('<em style="color: #666">Превью выключено</em>');
+    });
+    btnRefresh.addEventListener('click', refreshPreview);
+
+    // ===== Helpers: unescape \" -> " =====
+    function unescapeBackslashQuotes(str) {
+      // заменяем все последовательности \" на "
+      return String(str).replace(/\\\"/g, '"');
+    }
+
+    // ===== UI buttons =====
+    document.getElementById('btnPlain').addEventListener('click', () => {
+      const text = inp.value;
+      try {
+        execCopyWithPayload({ kind: 'plain', plain: text });
+        setStatus('Скопировано как text/plain', 'ok');
+      } catch (e) {
+        setStatus('Ошибка копирования как text/plain:\n' + (e?.message || String(e)), 'err');
+      }
+    });
+
+    document.getElementById('btnHtml').addEventListener('click', () => {
+      const html = inp.value;
+      const plain = htmlToPlain(html);
+      try {
+        execCopyWithPayload({ kind: 'html', html, plain });
+        setStatus('Скопировано как text/html (и дополнительно text/plain)', 'ok');
+      } catch (e) {
+        setStatus('Ошибка копирования как text/html:\n' + (e?.message || String(e)), 'err');
+      }
+    });
+
+    document.getElementById('btnUnescape').addEventListener('click', () => {
+      const before = inp.value;
+      const after = unescapeBackslashQuotes(before);
+      const changed = (after !== before);
+
+      inp.value = after;
+      inp.focus();
+      refreshPreview();
+
+      if (changed) setStatus('Готово: заменил все \\" на "', 'ok');
+      else setStatus('Нечего заменять: последовательности \\" не найдены', 'ok');
+    });
+
+    document.getElementById('btnClear').addEventListener('click', () => {
+      inp.value = '';
+      inp.focus();
+      setStatus('');
+      refreshPreview();
+    });
+
+    // ===== Default example =====
+    inp.value = `Hello <b>world</b>!
+<div title=\\"demo\\">Пример с экранированием: \\"quoted\\"</div>
+<ul><li>one</li><li>two</li></ul>`;
+    refreshPreview();
+  </script>
+</body>
+</html>
